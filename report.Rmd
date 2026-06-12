@@ -1,0 +1,250 @@
+---
+title: "Relatório Epidemiológico Intersetorial de Hemoculturas"
+subtitle: "Análise Comparativa dos Perfis Microbiológicos na Última Década"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+geometry: "top=25mm, bottom=25mm, left=20mm, right=20mm"
+colorlinks: true
+lang: pt-BR
+params:
+  ano: "Ambos"
+  sexo: "Todos"
+  idade: "Todas"
+  setor: "Todos"
+  var_teste: "Setor"
+---
+
+```{r setup-processamento, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(readxl)
+library(stringr)
+library(knitr)
+library(broom)
+
+bacterias_excluir <- c(
+  "Staphylococcus auricularis", "Staphylococcus pseudintermediussp",
+  "Staphylococcus epidermidis", "Staphylococcus haemolyticus",
+  "Staphylococcus caprae", "Staphylococcus hominis",
+  "Staphylococcus hominis ssp hominis", "Staphylococcus sp (coagssp hominis",
+  "Staphylococcus sps warneri", "Corynebacterium sp",
+  "Enterococcus spp", "Micrococcus sp",
+  "Staphylococcus sp (coagulose negativa)", "Staphylococcus cohnii ssp urealyticus",
+  "Staphylococcus lugdunensis", "Cryptococcus sp",
+  "Grupo Bacillus cereus", "Staphylococcus pseudintermedius"
+)
+
+categorizar_setor <- function(clinica) {
+  clinica_trim <- str_trim(clinica)
+  case_when(
+    clinica_trim %in% c("3SPA", "2HSG", "DIP", "HDLA", "THEP", "APER", "LMAR", "OFTA") ~ "AMBULATORIO",
+    clinica_trim %in% c("ONPD", "HPED", "PMC", "NEON", "6 L", "6L", "6 N", "6N") ~ "PEDIATRIA",
+    clinica_trim %in% c("REUM", "CARD", "HEM", "TCAR", "GER", "HEMA", "NEUR", "TREN", "4NCB", "DERM", "NEFR", "9L", "9 L") ~ "ENFERMARIA",
+    TRUE ~ "Outros"
+  )
+}
+
+categorizar_idade <- function(idade_anos) {
+  case_when(
+    idade_anos < 1 ~ "Menor 1 ano",
+    idade_anos >= 1 & idade_anos < 12 ~ "1 a 11 anos",
+    idade_anos >= 12 & idade_anos < 18 ~ "12 a 17 anos",
+    idade_anos >= 18 & idade_anos < 60 ~ "18 a 59 anos",
+    idade_anos >= 60 ~ "60+ anos",
+    TRUE ~ "Desconhecido"
+  )
+}
+
+categorizar_sexo <- function(sexo) {
+  case_when(
+    str_to_upper(str_trim(sexo)) %in% c("F", "FEMININO") ~ "F",
+    str_to_upper(str_trim(sexo)) %in% c("M", "MASCULINO") ~ "M",
+    TRUE ~ sexo
+  )
+}
+
+df_2015 <- read_excel("data/Hemoculturas 2015.xlsx", col_types = "text") %>%
+  filter(!str_trim(Clinica) %in% c("5L", "5 L")) %>%
+  mutate(
+    ID_Exame = paste0("2015_", row_number()),
+    Ano = "2015",
+    Idade = as.numeric(Idade_anos),
+    Idade_Grupo = categorizar_idade(Idade),
+    Setor = categorizar_setor(Clinica),
+    Sexo = categorizar_sexo(Sexo)
+  ) %>%
+  select(ID_Exame, Ano, Sexo, Idade, Idade_Grupo, Setor, Origem, Bac1 = RESL1, Bac2 = RESL2, Bac3 = RESL3) %>%
+  pivot_longer(cols = starts_with("Bac"), values_to = "Bacteria") %>%
+  filter(!is.na(Bacteria), str_to_lower(Bacteria) != "negativo") %>%
+  mutate(Bacteria = str_trim(Bacteria)) %>%
+  filter(!Bacteria %in% bacterias_excluir) %>%
+  distinct(ID_Exame, Bacteria, .keep_all = TRUE) %>%
+  select(-name)
+
+df_2025 <- read_excel("data/Hemoculturas 2025.xlsx", col_types = "text") %>%
+  filter(!str_detect(str_to_lower(MAT), "refluido") | is.na(MAT)) %>%
+  filter(!str_trim(Clinica) %in% c("5L", "5 L")) %>%
+  mutate(
+    ID_Exame = paste0("2025_", row_number()),
+    Ano = "2025",
+    Idade = as.numeric(`Idade dias`) / 365.25,
+    Idade_Grupo = categorizar_idade(Idade),
+    Setor = categorizar_setor(Clinica),
+    Sexo = categorizar_sexo(Sexo)
+  ) %>%
+  select(ID_Exame, Ano, Sexo, Idade, Idade_Grupo, Setor, Origem, Bac1 = `Isolado 1`, Bac2 = `Isolado 2`, Bac3 = `Isolado 3`) %>%
+  pivot_longer(cols = starts_with("Bac"), values_to = "Bacteria") %>%
+  filter(!is.na(Bacteria)) %>%
+  mutate(Bacteria = str_trim(Bacteria)) %>%
+  filter(!Bacteria %in% bacterias_excluir) %>%
+  distinct(ID_Exame, Bacteria, .keep_all = TRUE) %>%
+  select(-name)
+
+df_raw <- bind_rows(df_2015, df_2025)
+
+df_final <- df_raw
+if (params$ano != "Ambos") df_final <- df_final %>% filter(Ano == params$ano)
+if (params$sexo != "Todos") df_final <- df_final %>% filter(Sexo == params$sexo)
+if (params$idade != "Todas") df_final <- df_final %>% filter(Idade_Grupo == params$idade)
+if (params$setor != "Todos") df_final <- df_final %>% filter(Setor == params$setor)
+```
+
+
+# Parâmetros Clínicos da Seleção Corrente
+
+Este documento técnico reflete de maneira estrita os filtros operacionais ativos selecionados na interface analítica no momento de sua emissão. A tabela abaixo especifica os limites amostrais utilizados na extração do perfil nosológico:
+
+\begin{center}
+\begin{tabular}{ll}
+\hline
+\textbf{Filtro Metodológico} & \textbf{Escopo Ativo Selecionado} \\ \hline
+Ano de Coleta Considerado    & \textbf{`r params$ano`} \\
+Filtro de Sexo Biológico     & \textbf{`r params$sexo`} \\
+Faixa Etária Populacional    & \textbf{`r params$idade`} \\
+Setor Hospitalar Analisado   & \textbf{`r params$setor`} \\ \hline
+\end{tabular}
+\end{center}
+
+# Contextualização Epidemiológica
+
+A infecção de corrente sanguínea (ICS) é caracterizada pela detecção de microrganismos viáveis em uma ou mais amostras de hemocultura, associada a manifestações clínicas compatíveis com infecção sistêmica. Essa condição pode ser classificada como secundária, quando há identificação de um foco infeccioso primário, ou primária, na ausência de evidências clínicas ou laboratoriais que indiquem um sítio inicial de infecção (TIMSIT et al., 2020).
+
+Estima-se que, anualmente, as ICS afetem cerca de 30 milhões de pessoas em todo o mundo, sendo responsáveis por aproximadamente 6 milhões de óbitos (DUNBAR; GARDNER; DAS, 2022). Quando adquiridas na comunidade, essas infecções geralmente são causadas por bactérias com perfil de sensibilidade preservado. No entanto, em ambientes hospitalares, observa-se um aumento progressivo na incidência de microrganismos multirresistentes (MR) (TIMSIT et al., 2020). Esse agravamento da resistência antimicrobiana associa-se diretamente à elevação das taxas de mortalidade relacionadas às ICS, que podem alcançar até 50% nos casos causados por bacilos gram-negativos multirresistentes (AMANATI et al., 2021).
+
+Entre os grupos mais suscetíveis às ICS causadas por microrganismos multirresistentes (MR), destacam-se os pacientes oncológicos, especialmente aqueles com neoplasias hematológicas ou tumores sólidos em tratamento quimioterápico. A neutropenia induzida por agentes citotóxicos constitui um dos principais fatores que contribuem para o aumento da vulnerabilidade infecciosa nesse cenário. Estima-se que infecções bacterianas estejam envolvidas em até 30% dos episódios de neutropenia febril nessa população (AMANATI et al., 2021).
+
+Além das comorbidades oncológicas, a idade avançada representa outro fator associado ao aumento da incidência de ICS. A detecção do agente etiológico por meio da hemocultura permanece como o método diagnóstico padrão-ouro para as ICS, permitindo a identificação específica do microrganismo e o direcionamento da terapia antimicrobiana, sendo indispensável tanto na prática clínica quanto na vigilância epidemiológica.
+
+# Metodologia de Coleta e Purgação de Dados
+
+O diagnóstico confirmatório e o mapeamento nosológico de patógenos apoiam-se na cultura microbiológica automatizada de sangue venoso. O protocolo determina a coleta de três amostras de hemocultura, o que auxilia na distinção de infecções reais frente a contaminações laboratoriais.
+
+Para assegurar a precisão estatística e cumprir os critérios do estudo, a base de dados bruta passou pelas seguintes etapas metodológicas de tratamento:
+
+1. **Exclusão de Contaminantes:** Pacientes com contaminação identificada nos micro-organismos isolados (como *Staphylococcus epidermidis*, *Micrococcus sp*, entre outros contaminantes de pele) foram retirados do banco de dados para evitar distorções de positividade.
+2. **Eliminação de Amostras Inadequadas:** Para os dados de 2025, pacientes que apresentavam a presença de "sangue refluído" na variável de material foram completamente excluídos do banco, não seguindo em nenhuma análise.
+3. **Frequência de Micro-organismos (Contagem Única):** Para a frequência de micro-organismos, as três amostras de hemocultura foram consideradas. Para cada paciente, os micro-organismos distintos foram contabilizados. Para o caso em que um micro-organismo apareceu em mais de uma amostra do mesmo paciente, este só foi contado uma vez.
+
+# Resultados e Análise Descritiva
+
+Com a aplicação integral das regras de purgação descritas, o universo filtrado consolidou um total de **`r nrow(df_final)` isolados microbiológicos válidos**, distribuídos em **`r length(unique(df_final$Bacteria))` espécies distintas**.
+
+## Distribuição Volumétrica Intersetorial
+
+A Tabela 1 sintetiza a distribuição absoluta das ocorrências microbiológicas válidas nos principais agrupamentos setoriais da instituição hospitalar, dividida pelos respectivos anos de apuração:
+
+```{r tbl-setores-report}
+df_final %>%
+  count(Setor, Ano) %>%
+  pivot_wider(names_from = Ano, values_from = n, values_fill = 0) %>%
+  kable(col.names = c("Setor de Internação", "Casos em 2015", "Casos em 2025"),
+        caption = "Distribuição de Frequências Absolutas Intersetoriais")
+```
+
+\newpage
+
+## Perfil Nosológico Geral
+
+O gráfico abaixo ilustra a hierarquia de prevalência geral obtida a partir das contagens unificadas da seleção ativa:
+
+```{r fig-prevalencia-report, fig.height=5}
+top_15 <- df_final %>%
+  count(Bacteria, sort = TRUE) %>%
+  slice_head(n = 15)
+
+ggplot(top_15, aes(x = reorder(Bacteria, n), y = n)) +
+  geom_col(fill = "#2c3e50", width = 0.65) +
+  geom_text(aes(label = n), hjust = -0.2, size = 3, color = "#333") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  coord_flip() +
+  theme_minimal() +
+  labs(
+    x = "Patógeno Isolado",
+    y = "Frequência Absoluta (Contagem Única)",
+    title = "Hierarquia de Prevalência Geral de Isolados"
+  ) +
+  theme(
+    plot.title = element_text(face = "bold", size = 11),
+    axis.text.y = element_text(face = "italic", size = 9)
+  )
+```
+
+# Inferência Estatística de Associação
+
+Para investigar se a variabilidade do perfil nosológico hospitalar exibe associação estatisticamente significativa com as divisões demográficas ou setoriais, aplicou-se o Teste Qui-Quadrado de Independência de Pearson sobre as 10 principais espécies identificadas na coorte ativa em relação à variável de agrupamento **`r params$var_teste`**. Diante da esparsidade da tabela, o cálculo do valor-p foi parametrizado via simulação de Monte Carlo com 2000 replicações.
+
+```{r calculo-inferencia}
+top_10 <- df_final %>%
+  count(Bacteria, sort = TRUE) %>%
+  slice_head(n = 10) %>%
+  pull(Bacteria)
+
+df_teste <- df_final %>%
+  filter(Bacteria %in% top_10, !is.na(.data[[params$var_teste]]))
+
+if(params$var_teste == "Setor") {
+  df_teste <- df_teste %>% filter(Setor != "Outros")
+}
+
+tabela_cont <- table(df_teste$Bacteria, df_teste[[params$var_teste]])
+teste_qui <- suppressWarnings(chisq.test(tabela_cont, simulate.p.value = TRUE))
+p_val <- teste_qui$p.value
+residuos <- teste_qui$residuals
+```
+
+O teste revelou um **p-valor de `r round(p_val, 4)`**. Ao nível de significância de $\alpha = 0,05$, os resultados determinam a seguinte conclusão:
+
+* **Conclusão:** `r if(p_val < 0.05) {"Existe associação estatisticamente significativa entre a ocorrência das espécies patogênicas e a categoria avaliada, demonstrando um perfil de distribuição heterogêneo dependente do grupo."} else {"Não há evidências de associação estatisticamente significativa, indicando homogeneidade de distribuição microbiológica entre as categorias analíticas."}`
+
+## Análise Executiva de Resíduos Padronizados
+
+Os desvios locais específicos que direcionaram o comportamento da hipótese global são detalhados a seguir, destacando-se as células com desvios estatísticos relevantes (Resíduos Padronizados absolutos $\ge 1,96$):
+
+```{r loop-residuos, results='asis'}
+desvios <- c()
+for (i in 1:nrow(residuos)) {
+  for (j in 1:ncol(residuos)) {
+    val <- residuos[i, j]
+    if (abs(val) >= 1.96) {
+      direcao <- if (val > 0) "excesso epidemiológico" else "sub-representação estatística"
+      desvios <- c(desvios, paste0("* A espécie *", rownames(residuos)[i], "* apresenta um quadro de **", direcao, "** na categoria **", colnames(residuos)[j], "** (Resíduo Padronizado: ", round(val, 2), ").\n"))
+    }
+  }
+}
+
+if(length(desvios) > 0) {
+  cat(paste(desvios, collapse = ""))
+} else {
+  cat("Nenhum desvio crítico local isolado foi detectado por meio da análise de resíduos padronizados para o corte atual.")
+}
+```
+
+# Conclusões e Recomendações
+
+O monitoramento contínuo das infecções intra-hospitalares fornece sustentação empírica para as tomadas de decisão da CCIH. O emprego de contagens expurgadas de viés intrapaciente assegura uma estimativa fidedigna da carga nosológica institucional, auxiliando na customização de diretrizes terapêuticas e na contenção de cepas bacterianas multirresistentes.
